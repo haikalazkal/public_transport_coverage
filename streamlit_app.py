@@ -1,8 +1,9 @@
-
 import streamlit as st
 from pathlib import Path
 import pandas as pd
 import json
+import folium
+from streamlit_folium import st_folium
 
 from services.data_loader import (
     load_halte,
@@ -243,40 +244,124 @@ else:
 
 st.subheader("Peta Cakupan")
 
+try:
 
-if "geometry" in result.columns:
+    # Membuat peta utama
+    m = folium.Map(
+        location=[-6.200000, 106.816666],
+        zoom_start=10,
+        tiles="CartoDB positron"
+    )
+
+    # --------------------------------------------------------
+    # COVERAGE WILAYAH
+    # --------------------------------------------------------
+
+    if "geometry" in result.columns:
+
+        coverage_data = result[
+            [
+                "wilayah",
+                "persentase_cakupan",
+                "status",
+                "geometry"
+            ]
+        ].copy()
+
+        coverage_geojson = json.loads(
+            coverage_data.to_json()
+        )
+
+        folium.GeoJson(
+            coverage_geojson,
+            name="Cakupan Wilayah",
+            tooltip=folium.GeoJsonTooltip(
+                fields=[
+                    "wilayah",
+                    "persentase_cakupan",
+                    "status"
+                ],
+                aliases=[
+                    "Wilayah",
+                    "Persentase Cakupan",
+                    "Status"
+                ],
+                localize=True
+            )
+        ).add_to(m)
+
+    # --------------------------------------------------------
+    # HALTE
+    # --------------------------------------------------------
+
+    for _, row in halte.iterrows():
+
+        try:
+
+            folium.CircleMarker(
+                location=[
+                    float(row["latitude"]),
+                    float(row["longitude"])
+                ],
+                radius=4,
+                popup=str(row["nama"]),
+                tooltip=str(row["nama"]),
+                fill=True
+            ).add_to(m)
+
+        except Exception:
+            continue
+
+    # --------------------------------------------------------
+    # RUTE
+    # --------------------------------------------------------
 
     try:
 
-        # Convert GeoDataFrame menjadi GeoJSON
-        geojson_data = json.loads(
-            result[
-                [
-                    "wilayah",
-                    "persentase_cakupan",
-                    "status",
-                    "geometry"
-                ]
-            ].to_json()
+        routes_geojson = build_route_geojson(
+            routes
         )
 
-        st.map(
-            result,
-            latitude=None,
-            longitude=None
+        if isinstance(routes_geojson, str):
+
+            routes_geojson = json.loads(
+                routes_geojson
+            )
+
+        folium.GeoJson(
+            routes_geojson,
+            name="Rute Transportasi"
+        ).add_to(m)
+
+    except Exception as route_error:
+
+        st.warning(
+            f"Rute tidak dapat ditampilkan: {route_error}"
         )
 
-        st.write(
-            "Data spasial coverage berhasil diproses."
-        )
+    # --------------------------------------------------------
+    # LAYER CONTROL
+    # --------------------------------------------------------
 
-    except Exception:
+    folium.LayerControl().add_to(m)
 
-        st.info(
-            "Data geometry tersedia, tetapi "
-            "peta membutuhkan konfigurasi geospasial."
-        )
+    # --------------------------------------------------------
+    # TAMPILKAN PETA
+    # --------------------------------------------------------
 
+    st_folium(
+        m,
+        width=None,
+        height=650
+    )
+
+except Exception as e:
+
+    st.error(
+        "Peta gagal ditampilkan."
+    )
+
+    st.exception(e)
 
 # ============================================================
 # DATA COVERAGE
@@ -392,19 +477,28 @@ with col2:
 
     try:
 
-        geojson_bytes = result.to_json().encode(
-            "utf-8"
+    # Pastikan hasil memiliki geometry
+     if "geometry" not in result.columns:
+
+        st.warning(
+            "Data hasil analisis tidak memiliki geometry."
         )
+
+     else:
+
+        geojson_data = result.to_json()
 
         st.download_button(
             label="⬇️ Download GeoJSON",
-            data=geojson_bytes,
+            data=geojson_data,
             file_name="coverage_result.geojson",
             mime="application/geo+json"
         )
 
     except Exception as e:
 
-        st.warning(
-            "GeoJSON tidak dapat dibuat."
-        )
+        st.error(
+        "GeoJSON tidak dapat dibuat."
+    )
+
+    st.exception(e)
